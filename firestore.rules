@@ -1,0 +1,45 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Helper functions
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isPatient(userId) {
+      // We assume if they have a profile with role 'patient', they are a patient
+      // For simplicity in this ruleset, we check the role in the doc
+      return get(/databases/$(database)/documents/users/$(userId)).data.role == 'patient';
+    }
+
+    function isSharingEnabled(patientId) {
+      return get(/databases/$(database)/documents/users/$(patientId)).data.sharingEnabled == true;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn(); // Allow anyone (doctors/patients) to fetch a profile if they have the ID
+      allow create: if isSignedIn() && isOwner(userId);
+      allow update: if isOwner(userId);
+    }
+
+    match /records/{recordId} {
+      // Patients can see their own records
+      allow read: if isSignedIn() && (
+        isOwner(resource.data.patientId) || 
+        (get(/databases/$(database)/documents/users/$(resource.data.patientId)).data.sharingEnabled == true)
+      );
+      
+      allow create: if isSignedIn() && isOwner(request.resource.data.patientId);
+      allow delete: if isSignedIn() && isOwner(resource.data.patientId);
+    }
+  }
+}
